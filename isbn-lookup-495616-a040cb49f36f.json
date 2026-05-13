@@ -1,0 +1,13 @@
+{
+  "type": "service_account",
+  "project_id": "isbn-lookup-495616",
+  "private_key_id": "a040cb49f36f4be6c1075b4dde2f6d23f09125a3",
+  "private_key": "-----BEGIN PRIVATE KEY-----\nMIIEvgIBADANBgkqhkiG9w0BAQEFAASCBKgwggSkAgEAAoIBAQDSf5XUbkXBu9Pn\nIm6u0zoporwvRQjOZhHAthQi/Ae1qsXi9V19rRIkAyYCDhZIk0pGszphQcloQHHp\nUf8DF8IOQYRX6uky+fvlViI7l9U7madGSLMCcDUBydIh4VoOwWurS2CrK1P6TOwv\nB8sNJBoiEmcqjfaPCeJsfYnIzJ8EY+SayqBCkKMnt1zz4drXVnK2j4p4DIxz9IFV\nLQlUdX+voGNiSKhfuvmxrskV7vXyV0GxXAbq4G/TBNkx8FitilSmNNwFuWNYXrMY\ntwpGw5AxEQAfWCahywx73jozYwRPZ1HtdRhJiHEUEqoPxW9CVDrLhI/HFQnlTvxn\nwZd9MXaXAgMBAAECggEAXaFQpPgT4TPJ8tKXBv5/rYtsR15ep2gxV1XmKRWP3FfE\nw8o+NquoGQqpelqHwOp7LG2Gd0JK8ytPP+gwFVEZCTxNQMoFxp35VK52dal4uJUF\nGbc2oMwGV/BMnrNdWpjgaoYRzrFsHjbfC6BcylCXqzYiW4Rf+on8BCPnCMEzrkBu\nBK7HEqK7GJanAqsr7huQGgUDYpIpCW/2+HDnFPLcL3CeooMJfgSYDyUDF8f+Xx4v\nQW5wHjHZleheaeavugEJoQexNI6eyr0hpJasiEjTWULLpkGVkpNcuABurskOf+eW\nmflINM6qxvfm5p+X/YaN49X50qWes3vnXdQlScIJkQKBgQDw283g0HJ+AIrnMgov\nO78QQocbcTI2pKagrrRkUuRsKRvwY5YDCHBP1yEumX94MMnHtyB0vx3lN9NS1ZJu\nIkMTQnfA60OIHkkD8B+//Hr/0WiM2tWJJ3UoBiM9CXepZN1iYn7GaZmbodFJHyrb\nCh3FkCa1kMcOGC1LkiLxpnGzSQKBgQDfuy/BSU0oItQwMXnSdw3yVsMSLghhxjKJ\nOSohUI0fjdEa+2GUmi6szoV4KNuYNv8RCaFHFJo50LOkkWrNbRaf7PzQ8nglNf43\nOibj3iG3WwdZC2ZUjUmPYwYTm7eMZvxb4TN5oSKNxZ/YpkmR2PE8VK+WkZsRVWB5\nPSUCXYn63wKBgQDjtXrrq0ZC97Jap0VXqG2XKr5e5GKrpHhf+ytSmceYtjjSyOO/\nFFBSOzoEu1v2vnFV3jzSAwl5dpDUhFO+yaeOYs2i1wlue+tdzLvHnySODGWCnTU6\nSNKLN1pDT1sRC+n9JM9kN9vgdljNf6jdkq/Y4tKl3y1BlvvjsVJWEZz2+QKBgQDN\nkBh9mFL7GJ0rNpo+xUKcMhmDf6YV59wQ9uP9vhwcLNo+10++ELfn8MzzLV8uiQFs\nbxOu0oAttNMJ1s5xttR91montVCsp+JObfDDlxoVdN7Ycr/v2e0HgK1ZoM5Rg2JF\nLTJ1g5bS+gw3K/oWtmRX0VuPlXMLxw0f+A0kEjuvswKBgCC/SIpTwBlqvBkbyRZo\nnU4O1aU3fSXvIn1OmlG/OQQtUw8ndqK79WcWkXkItWaoBXhDCtdrTyLi0+CPl1nb\n2rsGSlytH8J0TPbeObwqmatdKLOQJHyzP1d6hSiAsbUyU2a7KrXtu/yvB1NF6Kkj\n44JxVkGUilhnP2FZ2cRboXJ3\n-----END PRIVATE KEY-----\n",
+  "client_email": "isbn-sheets@isbn-lookup-495616.iam.gserviceaccount.com",
+  "client_id": "112500377049133201525",
+  "auth_uri": "https://accounts.google.com/o/oauth2/auth",
+  "token_uri": "https://oauth2.googleapis.com/token",
+  "auth_provider_x509_cert_url": "https://www.googleapis.com/oauth2/v1/certs",
+  "client_x509_cert_url": "https://www.googleapis.com/robot/v1/metadata/x509/isbn-sheets%40isbn-lookup-495616.iam.gserviceaccount.com",
+  "universe_domain": "googleapis.com"
+}
