@@ -14,7 +14,7 @@ API_KEYS = [
 # =============================================
 # Config
 # =============================================
-SERVICE_ACCOUNT_FILE = "isbn-lookup-495616-a040cb49f36f.json"
+SERVICE_ACCOUNT_FILE = "isbn-lookup-495616-91aab6aad0a6.json"
 SHEET_ID = "1ExgYw6dmG4BWiVsrJ_GVf7DyZo1Eg6iSWsS24tVnwz8"
 WORKSHEET_NAME = "ISBN_DB"
 
