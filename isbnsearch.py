@@ -1,93 +1,78 @@
-import streamlit as st
-import requests
-import pandas as pd
+"""
+isbnsearch.py  — main entry point
+----------------------------------
+Run with:  streamlit run isbnsearch.py
+
+Storage backend is selected from the sidebar at runtime.
+All backend-specific code lives in the backends/ package:
+    backends/base.py          ← abstract interface
+    backends/google_sheets.py ← Google Sheets implementation
+    backends/feishu.py        ← Feishu implementation
+"""
+
+import os
+import sys
 import time
-import gspread
-from google.oauth2.service_account import Credentials
+from urllib.parse import quote as url_quote
 
-API_KEYS = [
-    "AIzaSyD-2bPSnPRrP7ZhgqsdmxwmuVqQ6wdxWjA",
-    "AIzaSyDzmc8hhjnWZUtHBbYLxaS6SBMylaWPQ8o",
-    "",
-]
+import pandas as pd
+import requests
+import streamlit as st
 
-# =============================================
-# Config
-# =============================================
-SERVICE_ACCOUNT_FILE = "isbn-lookup-495616-a040cb49f36f.json"
-SHEET_ID = "1ExgYw6dmG4BWiVsrJ_GVf7DyZo1Eg6iSWsS24tVnwz8"
-WORKSHEET_NAME = "ISBN_DB"
+# Ensure the project root is in sys.path so `backends/` is always importable
+# regardless of the working directory Streamlit is launched from.
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-# =============================================
-# Google Sheets
-# =============================================
-@st.cache_resource
-def get_sheet():
-    scopes = [
-        "https://www.googleapis.com/auth/spreadsheets",
-        "https://www.googleapis.com/auth/drive",
-    ]
-    creds = Credentials.from_service_account_file(SERVICE_ACCOUNT_FILE, scopes=scopes)
-    client = gspread.authorize(creds)
-    ws = client.open_by_key(SHEET_ID).worksheet(WORKSHEET_NAME)
-    return ws
+from backends import GoogleSheetsBackend, FeishuBackend, StorageBackend
 
-@st.cache_data(ttl=60)
-def load_db():
-    ws = get_sheet()
-    records = ws.get_all_records()
-    df = pd.DataFrame(records, dtype=str).fillna("")
-    df.columns = [c.strip().lower() for c in df.columns]
-    return df
+# ============================================================
+# SECTION 1 — Google Books / Open Library helpers
+#             Pure HTTP — no storage references at all
+# ============================================================
 
-def save_row(isbn, title, author, match_check):
-    ws = get_sheet()
-    records = ws.get_all_records()
-    for i, r in enumerate(records):
-        if str(r.get("ISBN", r.get("isbn", ""))).strip() == isbn:
-            ws.update(f"A{i+2}:D{i+2}", [[isbn, title, author, match_check]])
-            load_db.clear()
-            return
-    ws.append_row([isbn, title, author, match_check])
-    load_db.clear()
+# 从 .env 读取，格式：KEY1,KEY2,（末尾空字符串代表无 key 的 fallback）
+_raw_keys = os.getenv("GOOGLE_API_KEYS", ",").split(",")
+_GOOGLE_API_KEYS = [k.strip() for k in _raw_keys]
 
-# =============================================
-# API
-# =============================================
-def query_google(q):
-    results = []
-    for key in API_KEYS:
-        url = f"https://www.googleapis.com/books/v1/volumes?q={requests.utils.quote(q)}&country=US&maxResults=10"
+
+def _extract_isbn(info: dict) -> str:
+    """Pull ISBN-13 (preferred) or ISBN-10 from a Google Books volumeInfo dict."""
+    for id_type in ("ISBN_13", "ISBN_10"):
+        for identifier in info.get("industryIdentifiers", []):
+            if identifier["type"] == id_type:
+                return identifier["identifier"]
+    return ""
+
+
+def _query_google_books(q: str) -> list[dict]:
+    """Full-text search. Returns list of {isbn, title, author}."""
+    for key in _GOOGLE_API_KEYS:
+        url = (
+            f"https://www.googleapis.com/books/v1/volumes"
+            f"?q={url_quote(q)}&country=US&maxResults=10"
+        )
         if key:
             url += f"&key={key}"
         try:
             data = requests.get(url, timeout=5).json()
             if data.get("error", {}).get("code") in (429, 503):
                 continue
-            for item in data.get("items", []):
-                info = item.get("volumeInfo", {})
-                isbn = ""
-                for identifier in info.get("industryIdentifiers", []):
-                    if identifier["type"] == "ISBN_13":
-                        isbn = identifier["identifier"]
-                        break
-                if not isbn:
-                    for identifier in info.get("industryIdentifiers", []):
-                        if identifier["type"] == "ISBN_10":
-                            isbn = identifier["identifier"]
-                            break
-                results.append({
-                    "isbn": isbn,
-                    "title": info.get("title", ""),
-                    "author": ", ".join(info.get("authors", [])),
-                })
-            break
-        except:
+            return [
+                {
+                    "isbn":   _extract_isbn(item.get("volumeInfo", {})),
+                    "title":  item.get("volumeInfo", {}).get("title", ""),
+                    "author": ", ".join(item.get("volumeInfo", {}).get("authors", [])),
+                }
+                for item in data.get("items", [])
+            ]
+        except Exception:
             continue
-    return results
+    return []
 
-def lookup_google_by_isbn(isbn):
-    for key in API_KEYS:
+
+def _lookup_google_by_isbn(isbn: str) -> tuple[str | None, str | None]:
+    """Direct ISBN lookup. Returns (title, author) or (None, None)."""
+    for key in _GOOGLE_API_KEYS:
         url = f"https://www.googleapis.com/books/v1/volumes?q=isbn:{isbn}&country=US"
         if key:
             url += f"&key={key}"
@@ -98,48 +83,64 @@ def lookup_google_by_isbn(isbn):
             if data.get("totalItems", 0) > 0:
                 info = data["items"][0]["volumeInfo"]
                 return info.get("title", ""), ", ".join(info.get("authors", []))
-        except:
+        except Exception:
             continue
     return None, None
 
-def lookup_openlibrary(isbn):
+
+def _lookup_openlibrary(isbn: str) -> tuple[str | None, str | None]:
+    """Open Library ISBN lookup. Returns (title, author) or (None, None)."""
     try:
-        url = f"https://openlibrary.org/api/books?bibkeys=ISBN:{isbn}&format=json&jscmd=data"
+        url = (
+            f"https://openlibrary.org/api/books"
+            f"?bibkeys=ISBN:{isbn}&format=json&jscmd=data"
+        )
         data = requests.get(url, timeout=5).json()
         info = data.get(f"ISBN:{isbn}")
         if info:
-            title = info.get("title", "")
-            authors = ", ".join(a["name"] for a in info.get("authors", []))
-            return title, authors
-    except:
+            return (
+                info.get("title", ""),
+                ", ".join(a["name"] for a in info.get("authors", [])),
+            )
+    except Exception:
         pass
     return None, None
 
-def detect_query_type(query):
-    digits = "".join(c for c in query if c.isdigit())
-    if len(digits) in (10, 13) and len(query.replace("-", "").replace(" ", "")) == len(digits):
+
+def _detect_query_type(query: str) -> tuple[str, str]:
+    """Return ('isbn', digits) or ('text', original_query)."""
+    digits   = "".join(c for c in query if c.isdigit())
+    stripped = query.replace("-", "").replace(" ", "")
+    if len(digits) in (10, 13) and len(stripped) == len(digits):
         return "isbn", digits
     return "text", query
 
-def search_isbn(isbn):
-    db = load_db()
+
+# ============================================================
+# SECTION 2 — High-level search functions
+#             Accept a backend; storage-agnostic
+# ============================================================
+
+def search_isbn(isbn: str, backend: StorageBackend) -> list[dict]:
+    db  = backend.load_db()
     col = "isbn" if "isbn" in db.columns else db.columns[0]
     row = db[db[col] == isbn]
+
     if not row.empty:
         r = row.iloc[0]
         return [{
-            "isbn": isbn,
-            "title": r.get("title", ""),
-            "author": r.get("author", ""),
+            "isbn":        isbn,
+            "title":       r.get("title", ""),
+            "author":      r.get("author", ""),
             "match_check": r.get("match check", ""),
-            "from_cache": True,
+            "from_cache":  True,
         }]
 
-    gb_title, gb_author = lookup_google_by_isbn(isbn)
-    ol_title, ol_author = lookup_openlibrary(isbn)
+    gb_title, gb_author = _lookup_google_by_isbn(isbn)
+    ol_title, ol_author = _lookup_openlibrary(isbn)
 
     if gb_title and ol_title:
-        match = gb_title.strip().lower() == ol_title.strip().lower()
+        match  = gb_title.strip().lower() == ol_title.strip().lower()
         source = "Google + OL" if match else "Mismatch"
         title, author = gb_title, gb_author
     elif gb_title:
@@ -149,185 +150,211 @@ def search_isbn(isbn):
     else:
         return []
 
-    save_row(isbn, title, author, source)
+    backend.save_row(isbn, title, author, source)
     return [{"isbn": isbn, "title": title, "author": author,
              "match_check": source, "from_cache": False}]
 
-def search_text(query):
-    db_results = []
-    api_results = []
 
-    # 先查本地数据库
-    db = load_db()
+def search_text(query: str, backend: StorageBackend) -> list[dict]:
+    db          = backend.load_db()
     query_lower = query.strip().lower()
+    db_results: list[dict] = []
+    db_isbns:   set[str]   = set()
 
     if not db.empty:
-        title_col = "title" if "title" in db.columns else None
+        title_col  = "title"  if "title"  in db.columns else None
         author_col = "author" if "author" in db.columns else None
-
         mask = pd.Series([False] * len(db))
         if title_col:
             mask |= db[title_col].str.lower().str.contains(query_lower, na=False)
         if author_col:
             mask |= db[author_col].str.lower().str.contains(query_lower, na=False)
-
-        matched = db[mask]
-        db_isbns = set()
-        for _, r in matched.iterrows():
+        for _, r in db[mask].iterrows():
             db_results.append({
-                "isbn": r.get("isbn", ""),
-                "title": r.get("title", ""),
-                "author": r.get("author", ""),
-                "source": "💾 Database",
+                "isbn":       r.get("isbn", ""),
+                "title":      r.get("title", ""),
+                "author":     r.get("author", ""),
+                "source":     "💾 Database",
                 "from_cache": True,
             })
             db_isbns.add(r.get("isbn", ""))
 
-    # 查 API，过滤掉数据库已有的
-    raw = query_google(f"intitle:{query}")
-    if not raw:
-        raw = query_google(f"inauthor:{query}")
-    if not raw:
-        raw = query_google(query)
+    raw = (
+        _query_google_books(f"intitle:{query}")
+        or _query_google_books(f"inauthor:{query}")
+        or _query_google_books(query)
+    )
+    api_results = [
+        {**r, "source": "🌐 Google Books", "from_cache": False}
+        for r in raw if r["isbn"] not in db_isbns
+    ]
 
-    for r in raw:
-        if r["isbn"] not in db_isbns:
-            r["source"] = "🌐 Google Books"
-            r["from_cache"] = False
-            api_results.append(r)
+    return (db_results + api_results)[:10]
 
-    # 合并，数据库结果优先，总数最多10条
-    combined = db_results + api_results
-    return combined[:10]
 
-# =============================================
-# Streamlit UI
-# =============================================
+# ============================================================
+# SECTION 3 — Streamlit UI
+# ============================================================
+
 st.set_page_config(page_title="ISBN Lookup", page_icon="📚", layout="wide")
 st.title("📚 ISBN Lookup")
 
+# ---- Backend selector ------------------------------------------------
+st.sidebar.header("Storage backend")
+_choice = st.sidebar.radio(
+    "Save results to:",
+    options=["Google Sheets", "Feishu"],
+    index=0,
+)
+
+
+@st.cache_resource
+def _gs_backend():
+    return GoogleSheetsBackend()
+
+
+@st.cache_resource
+def _fs_backend():
+    return FeishuBackend()
+
+
+backend: StorageBackend = _gs_backend() if _choice == "Google Sheets" else _fs_backend()
+st.sidebar.caption(f"Active: **{backend.label}**")
+
+# ---- Tabs ------------------------------------------------------------
 tab1, tab2 = st.tabs(["Single Lookup", "Batch Lookup"])
 
-# ---- Single Lookup ----
+# ==================== Single Lookup ====================
 with tab1:
     query_input = st.text_input(
         "Enter ISBN, title, or author",
-        placeholder="e.g. 9781250331977 / The Midnight Library / Matt Haig"
+        placeholder="e.g. 9781250331977 / The Midnight Library / Matt Haig",
     )
 
     if st.button("Search", key="single"):
         if query_input.strip():
-            qtype, cleaned = detect_query_type(query_input.strip())
+            qtype, cleaned = _detect_query_type(query_input.strip())
             with st.spinner("Searching..."):
                 if qtype == "isbn":
-                    results = search_isbn(cleaned)
+                    results = search_isbn(cleaned, backend)
                     st.session_state["search_type"] = "isbn"
                 else:
-                    results = search_text(query_input.strip())
+                    results = search_text(query_input.strip(), backend)
                     st.session_state["search_type"] = "text"
             st.session_state["search_results"] = results
 
     if "search_results" in st.session_state:
-        results = st.session_state["search_results"]
+        results     = st.session_state["search_results"]
         search_type = st.session_state.get("search_type", "isbn")
 
         if not results:
-            st.error("No results found")
+            st.error("No results found.")
         elif search_type == "isbn" and len(results) == 1:
             r = results[0]
             st.success(f"**{r['title']}**  \n{r['author']}")
-            col1, col2, col3 = st.columns(3)
-            col1.metric("ISBN", r["isbn"] or "—")
+            c1, c2, c3 = st.columns(3)
+            c1.metric("ISBN", r["isbn"] or "—")
             if r.get("match_check"):
-                col2.caption(f"Match Check: {r['match_check']}")
-            col3.caption("💾 From database" if r["from_cache"] else "🌐 From API, saved")
+                c2.caption(f"Match Check: {r['match_check']}")
+            c3.caption(
+                f"💾 From {backend.label}" if r["from_cache"]
+                else f"🌐 From API, saved to {backend.label}"
+            )
         else:
-            st.success(f"Found {len(results)} results — select rows to save to database")
-
-            df_with_select = pd.DataFrame([{
-                "Save?": False,
-                "ISBN": r["isbn"],
-                "Title": r["title"],
+            st.success(
+                f"Found {len(results)} results — select rows to save to {backend.label}"
+            )
+            df_editor = pd.DataFrame([{
+                "Save?":  False,
+                "ISBN":   r["isbn"],
+                "Title":  r["title"],
                 "Author": r["author"],
                 "Source": r.get("source", "🌐 Google Books"),
             } for r in results])
 
             selected_df = st.data_editor(
-                df_with_select,
-                column_config={
-                    "Save?": st.column_config.CheckboxColumn("Save?", default=False),
-                },
+                df_editor,
+                column_config={"Save?": st.column_config.CheckboxColumn("Save?", default=False)},
                 num_rows="fixed",
                 use_container_width=True,
                 key="select_editor",
                 disabled=["ISBN", "Title", "Author", "Source"],
             )
 
-            if st.button("Save Selected to Database"):
+            if st.button(f"Save Selected to {backend.label}"):
                 to_save = selected_df[selected_df["Save?"] == True]
                 if to_save.empty:
-                    st.warning("No rows selected")
+                    st.warning("No rows selected.")
                 else:
                     for _, row in to_save.iterrows():
                         if row["ISBN"]:
-                            save_row(row["ISBN"], row["Title"], row["Author"], "Manual")
-                    st.success(f"Saved {len(to_save)} record(s) to database")
+                            backend.save_row(row["ISBN"], row["Title"], row["Author"], "Manual")
+                    st.success(f"Saved {len(to_save)} record(s) to {backend.label} ✅")
 
-            df_display = pd.DataFrame([{
-                "ISBN": r["isbn"],
-                "Title": r["title"],
-                "Author": r["author"],
-            } for r in results])
-            csv = df_display.to_csv(index=False).encode("utf-8")
+            csv = (
+                pd.DataFrame([{"ISBN": r["isbn"], "Title": r["title"], "Author": r["author"]}
+                               for r in results])
+                .to_csv(index=False).encode("utf-8")
+            )
             st.download_button("Download CSV", csv, "search_results.csv", "text/csv")
 
-# ---- Batch Lookup ----
+# ==================== Batch Lookup ====================
 with tab2:
     st.markdown("Enter one ISBN per line, or upload a CSV / Excel file (ISBN in first column)")
 
-    col1, col2 = st.columns(2)
-    with col1:
+    c1, c2 = st.columns(2)
+    with c1:
         bulk_input = st.text_area("Enter ISBNs", height=200,
-                                   placeholder="9781250331977\n9780593549551\n...")
-    with col2:
+                                  placeholder="9781250331977\n9780593549551\n...")
+    with c2:
         uploaded = st.file_uploader("Upload CSV or Excel", type=["csv", "xlsx"])
 
     if st.button("Search All", key="bulk"):
-        isbns = []
+        raw_isbns: list[str] = []
+
         if uploaded:
-            if uploaded.name.endswith(".xlsx"):
-                df_in = pd.read_excel(uploaded, header=None, dtype=str)
-            else:
-                df_in = pd.read_csv(uploaded, header=None, dtype=str)
-            isbns = df_in.iloc[:, 0].dropna().astype(str).str.replace("'", "").str.strip().str.replace(r"[^\d]", "", regex=True).tolist()
+            df_in = (
+                pd.read_excel(uploaded, header=None, dtype=str)
+                if uploaded.name.endswith(".xlsx")
+                else pd.read_csv(uploaded, header=None, dtype=str)
+            )
+            raw_isbns = (
+                df_in.iloc[:, 0]
+                .dropna().astype(str)
+                .str.replace("'", "")
+                .str.strip()
+                .str.replace(r"[^\d]", "", regex=True)
+                .tolist()
+            )
         elif bulk_input.strip():
-            isbns = [x.strip() for x in bulk_input.strip().splitlines() if x.strip()]
+            raw_isbns = [x.strip() for x in bulk_input.strip().splitlines() if x.strip()]
 
-        if isbns:
-            # Deduplicate while preserving order
-            seen = set()
-            unique_isbns = []
-            for isbn in isbns:
-                isbn_clean = "".join(c for c in isbn if c.isdigit())
-                if isbn_clean and isbn_clean not in seen:
-                    seen.add(isbn_clean)
-                    unique_isbns.append(isbn_clean)
+        if raw_isbns:
+            seen, unique_isbns = set(), []
+            for isbn in raw_isbns:
+                clean = "".join(c for c in isbn if c.isdigit())
+                if clean and clean not in seen:
+                    seen.add(clean)
+                    unique_isbns.append(clean)
 
-            dup_count = len(isbns) - len(unique_isbns)
-            if dup_count > 0:
-                st.info(f"Removed {dup_count} duplicate ISBN(s), processing {len(unique_isbns)} unique")
+            dup_count = len(raw_isbns) - len(unique_isbns)
+            if dup_count:
+                st.info(
+                    f"Removed {dup_count} duplicate(s), "
+                    f"processing {len(unique_isbns)} unique ISBNs."
+                )
 
-            results = []
-            api_count, cache_count = 0, 0
-            session_cache = {}
-            bar = st.progress(0, text="Searching...")
+            results: list[dict] = []
+            api_count = cache_count = 0
+            session_cache: dict = {}
+            progress = st.progress(0, text="Searching...")
 
             for i, isbn in enumerate(unique_isbns):
                 if isbn in session_cache:
                     results.append(session_cache[isbn])
                     cache_count += 1
                 else:
-                    res = search_isbn(isbn)
+                    res = search_isbn(isbn, backend)
                     if res:
                         session_cache[isbn] = res[0]
                         results.append(res[0])
@@ -336,36 +363,42 @@ with tab2:
                         else:
                             api_count += 1
                             time.sleep(0.3)
-                bar.progress((i + 1) / len(unique_isbns), text=f"{i+1}/{len(unique_isbns)} — {isbn}")
+                progress.progress(
+                    (i + 1) / len(unique_isbns),
+                    text=f"{i+1}/{len(unique_isbns)} — {isbn}",
+                )
 
-            bar.empty()
-            st.info(f"Total: {len(results)} | 🌐 API: {api_count} | 💾 Database: {cache_count}")
-            
-            # 建立 isbn -> result 的映射
-            result_map = {r["isbn"]: r for r in results}
-            # 按原始输入顺序输出，包括重复的
-            full_results = []
-            for isbn in [i for i in ["".join(c for c in x if c.isdigit()) for x in isbns] if i]:
-                if isbn in result_map:
-                    full_results.append(result_map[isbn])
+            progress.empty()
+            st.info(
+                f"Total: {len(results)} | 🌐 API: {api_count} | "
+                f"💾 {backend.label} cache: {cache_count}"
+            )
+
+            result_map   = {r["isbn"]: r for r in results}
+            full_results = [
+                result_map[isbn]
+                for isbn in ("".join(c for c in x if c.isdigit()) for x in raw_isbns)
+                if isbn and isbn in result_map
+            ]
 
             df = pd.DataFrame([{
-                "ISBN": r["isbn"],
-                "Title": r["title"],
-                "Author": r["author"],
+                "ISBN":        r["isbn"],
+                "Title":       r["title"],
+                "Author":      r["author"],
                 "Match Check": r["match_check"],
             } for r in full_results])
 
-            def color_row(row):
-                if row["Match Check"] == "Google + OL":
-                    return ["background-color: #d4edda"] * len(row)
-                elif row["Match Check"] == "Mismatch":
-                    return ["background-color: #fff3cd"] * len(row)
-                elif row["Match Check"] == "Not Found":
-                    return ["background-color: #f8d7da"] * len(row)
-                return [""] * len(row)
+            _COLOR_MAP = {
+                "Google + OL": "#d4edda",
+                "Mismatch":    "#fff3cd",
+                "Not Found":   "#f8d7da",
+            }
 
-            st.dataframe(df.style.apply(color_row, axis=1), use_container_width=True)
+            def _color_row(row):
+                bg = _COLOR_MAP.get(row["Match Check"], "")
+                return [f"background-color: {bg}" if bg else ""] * len(row)
+
+            st.dataframe(df.style.apply(_color_row, axis=1), use_container_width=True)
 
             csv = df.to_csv(index=False).encode("utf-8")
             st.download_button("Download Results CSV", csv, "isbn_results.csv", "text/csv")
